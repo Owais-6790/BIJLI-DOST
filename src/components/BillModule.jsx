@@ -13,6 +13,7 @@ import {
   compareWithPreviousMonth,
 } from "@/lib/calc";
 import BillHistoryChart from "@/components/BillHistoryChart";
+import BillQuestionBox from "@/components/BillQuestionBox";
 import ListenButton from "@/components/ListenButton";
 
 function billToFormValues(bill) {
@@ -570,6 +571,12 @@ export default function BillModule() {
             </p>
             <ListenButton text={urduExplanation} />
           </div>
+
+          {/* Bill-aware Q&A assistant (Urdu or English) */}
+          <BillQuestionBox
+            confirmedBill={confirmedBill}
+            comparison={comparison}
+          />
 
           <div className="grid grid-cols-2 gap-2.5">
             <button
