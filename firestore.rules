@@ -1,0 +1,80 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidArea(area) {
+      return area is string && area.size() >= 2 && area.size() <= 60;
+    }
+
+    function isValidIssueType(issueType) {
+      return issueType in [
+        'power_outage',
+        'low_voltage',
+        'high_voltage',
+        'frequent_interruption',
+        'other'
+      ];
+    }
+
+    function isValidDescription(desc) {
+      return desc is string && desc.size() <= 200;
+    }
+
+    match /incidents/{incidentId} {
+      // Signed-in anonymous users can read shared incident reports
+      allow read: if isSignedIn();
+
+      // Only signed-in users can create an incident under their own UID.
+      // Status is calculated on the client from subcollections, never stored.
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasAll([
+          'area',
+          'issueType',
+          'description',
+          'createdAt',
+          'createdByUid'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'area',
+          'issueType',
+          'description',
+          'createdAt',
+          'createdByUid'
+        ])
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && isValidArea(request.resource.data.area)
+        && isValidIssueType(request.resource.data.issueType)
+        && isValidDescription(request.resource.data.description);
+
+      // Clients cannot mutate counters, overwrite, or delete incidents
+      allow update, delete: if false;
+
+      // Distinct confirmations: document ID MUST be the resident's Firebase UID
+      match /confirmations/{uid} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Distinct restoration updates: document ID MUST be the resident's Firebase UID
+      // and the resident MUST have confirmed this incident first.
+      match /restorationUpdates/{uid} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && request.auth.uid == uid
+          && exists(/databases/$(database)/documents/incidents/$(incidentId)/confirmations/$(uid))
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
