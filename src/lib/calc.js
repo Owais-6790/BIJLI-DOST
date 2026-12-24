@@ -605,3 +605,205 @@ export function summarizeApplianceConsumption(appliances) {
     insightText,
   };
 }
+
+export const BACKUP_APPLIANCE_DEFAULTS = [
+  { key: "fan", name: "Fan", watts: 75, quantity: 2, enabled: true },
+  { key: "led_light", name: "LED light", watts: 10, quantity: 3, enabled: true },
+  { key: "wifi", name: "Wi-Fi", watts: 10, quantity: 1, enabled: true },
+  { key: "tv", name: "TV", watts: 40, quantity: 1, enabled: false },
+];
+
+/**
+ * Formats estimated backup hours into natural English & Urdu phrases,
+ * e.g. "about 3 hours 47 minutes".
+ */
+export function formatBackupDuration(hours) {
+  const totalMinutes = Math.round(hours * 60);
+  if (!Number.isFinite(totalMinutes) || totalMinutes < 1) {
+    return {
+      text: "under 1 minute",
+      hoursPart: 0,
+      minutesPart: 0,
+      urduDuration: "1 منٹ سے کم",
+    };
+  }
+
+  const hoursPart = Math.floor(totalMinutes / 60);
+  const minutesPart = totalMinutes % 60;
+
+  let text;
+  if (hoursPart > 0 && minutesPart > 0) {
+    text = `about ${hoursPart} ${hoursPart === 1 ? "hour" : "hours"} ${minutesPart} ${
+      minutesPart === 1 ? "minute" : "minutes"
+    }`;
+  } else if (hoursPart > 0) {
+    text = `about ${hoursPart} ${hoursPart === 1 ? "hour" : "hours"}`;
+  } else {
+    text = `about ${minutesPart} ${minutesPart === 1 ? "minute" : "minutes"}`;
+  }
+
+  let urduDuration;
+  if (hoursPart > 0 && minutesPart > 0) {
+    urduDuration = `${hoursPart} ${hoursPart === 1 ? "گھنٹہ" : "گھنٹے"} ${minutesPart} منٹ`;
+  } else if (hoursPart > 0) {
+    urduDuration = `${hoursPart} ${hoursPart === 1 ? "گھنٹہ" : "گھنٹے"}`;
+  } else {
+    urduDuration = `${minutesPart} منٹ`;
+  }
+
+  return { text, hoursPart, minutesPart, urduDuration };
+}
+
+/**
+ * Validates enabled backup appliance cards and returns total connected Watts.
+ */
+export function calculateBackupTotalWatts(loads) {
+  if (!Array.isArray(loads)) {
+    return { valid: false, error: "Invalid appliance list.", totalWatts: 0 };
+  }
+
+  let totalWatts = 0;
+  for (const item of loads) {
+    if (!item || !item.enabled) continue;
+
+    const qty = Number(item.quantity);
+    if (
+      item.quantity === "" ||
+      item.quantity === null ||
+      item.quantity === undefined ||
+      !Number.isFinite(qty) ||
+      !Number.isInteger(qty) ||
+      qty < 1
+    ) {
+      return {
+        valid: false,
+        error: `Quantity for ${item.name || "appliance"} must be at least 1.`,
+        totalWatts: 0,
+      };
+    }
+
+    const watts = Number(item.watts);
+    if (
+      item.watts === "" ||
+      item.watts === null ||
+      item.watts === undefined ||
+      !Number.isFinite(watts) ||
+      watts <= 0
+    ) {
+      return {
+        valid: false,
+        error: `Watts for ${item.name || "appliance"} must be greater than 0.`,
+        totalWatts: 0,
+      };
+    }
+
+    totalWatts += watts * qty;
+  }
+
+  return { valid: true, error: null, totalWatts: round2(totalWatts) };
+}
+
+/**
+ * Calculates estimated battery/UPS backup runtime in plain JS:
+ *   usableWh = Ah * voltage * batteries * 0.8 * 0.5
+ *   hours = usableWh / totalWatts
+ */
+export function calculateBackupRuntime({
+  ah = 150,
+  voltage = 12,
+  batteries = 1,
+  totalWatts = 0,
+}) {
+  const parsedAh = Number(ah);
+  if (
+    ah === "" ||
+    ah === null ||
+    ah === undefined ||
+    !Number.isFinite(parsedAh) ||
+    parsedAh <= 0
+  ) {
+    return {
+      valid: false,
+      error: "Battery capacity (Ah) must be greater than 0.",
+    };
+  }
+
+  const parsedVoltage = Number(voltage);
+  if (parsedVoltage !== 12 && parsedVoltage !== 24) {
+    return {
+      valid: false,
+      error: "Battery voltage must be 12 V or 24 V.",
+    };
+  }
+
+  const parsedBatteries = Number(batteries);
+  if (
+    batteries === "" ||
+    batteries === null ||
+    batteries === undefined ||
+    !Number.isFinite(parsedBatteries) ||
+    !Number.isInteger(parsedBatteries) ||
+    parsedBatteries < 1
+  ) {
+    return {
+      valid: false,
+      error: "Number of batteries must be a whole number of at least 1.",
+    };
+  }
+
+  const parsedWatts = Number(totalWatts);
+  if (
+    totalWatts === "" ||
+    totalWatts === null ||
+    totalWatts === undefined ||
+    !Number.isFinite(parsedWatts) ||
+    parsedWatts < 0
+  ) {
+    return {
+      valid: false,
+      error: "Total load watts must be 0 or greater.",
+    };
+  }
+
+  const usableWh = round2(parsedAh * parsedVoltage * parsedBatteries * 0.8 * 0.5);
+
+  if (parsedWatts === 0) {
+    return {
+      valid: true,
+      noLoad: true,
+      error: null,
+      usableWh,
+      totalWatts: 0,
+      hours: null,
+      hoursRounded1: null,
+      formatted: null,
+      hoursPart: null,
+      minutesPart: null,
+      urduSummary: null,
+    };
+  }
+
+  const rawHours = usableWh / parsedWatts;
+  const hoursRounded1 = Math.round(rawHours * 10) / 10;
+  const duration = formatBackupDuration(rawHours);
+  const roundedWatts = round2(parsedWatts);
+  const urduTimePhrase =
+    duration.urduDuration === "1 منٹ سے کم"
+      ? duration.urduDuration
+      : `تقریباً ${duration.urduDuration}`;
+  const urduSummary = `موجودہ ${roundedWatts} واٹ لوڈ پر آپ کی بیٹری ${urduTimePhrase} چلنے کا اندازہ ہے۔`;
+
+  return {
+    valid: true,
+    noLoad: false,
+    error: null,
+    usableWh,
+    totalWatts: roundedWatts,
+    hours: round2(rawHours),
+    hoursRounded1,
+    formatted: duration.text,
+    hoursPart: duration.hoursPart,
+    minutesPart: duration.minutesPart,
+    urduSummary,
+  };
+}
